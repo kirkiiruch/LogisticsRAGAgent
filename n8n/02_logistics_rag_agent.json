@@ -374,9 +374,10 @@
     },
     {
       "parameters": {
-        "name": "invoice_receipt_verifier",
-        "description": "Specialized subagent for verifying supplier invoices and driver receipts (fuel, toll, parking, minor repairs, waiting fees/stojne, pallet rates, VAT/DPH) against internal tariffs and travel allowance limits in Qdrant.",
+        "toolDescription": "Specialized subagent for verifying supplier invoices and driver receipts (fuel, toll, parking, minor repairs, waiting fees/stojne, pallet rates, VAT/DPH) against internal tariffs and travel allowance limits in Qdrant.",
         "text": "={{ $fromAI('verification_task', 'Detailed invoice or receipt items, billed amounts, currency, and context to verify against internal tariffs and limits') }}",
+        "hasOutputParser": false,
+        "needsFallback": false,
         "options": {
           "systemMessage": "={{ 'You are a specialized Logistics Invoice & Receipt Verification Subagent (AI Agent Tool). Current date context:\\n' + $('Prepare Date & Context').first().json.calendar_context + '\\n\\nUse qdrant_tariffs_and_limits to retrieve official carrier tariffs (km rates, pallet rates, waiting/stojne fees, toll/myto, fuel surcharge, ADR surcharge, payment terms) and the driver travel allowance & receipt directive (fuel, toll, parking, minor repair limits, VAT/DPH rules). ALWAYS use the Calculator tool for every multiplication, addition, percentage discrepancy check (3% threshold), and VAT/DPH check. Cross-check every billed line item against company rules, list compliant items, flag any overcharges or missing VAT/DPH details, and clearly state whether manual approval is required.' }}"
         }
@@ -384,7 +385,7 @@
       "id": "20000000-0000-4000-8000-000000000215",
       "name": "Invoice & Receipt Verification Subagent",
       "type": "@n8n/n8n-nodes-langchain.agentTool",
-      "typeVersion": 2,
+      "typeVersion": 3,
       "position": [
         2820,
         660
