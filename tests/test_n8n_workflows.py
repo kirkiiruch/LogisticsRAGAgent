@@ -263,7 +263,8 @@ class TestAgentWorkflow:
         ]
         assert len(code_tools) == 2
         for ct in code_tools:
-            assert ct["parameters"]["language"] == "jsCode"
+            assert ct["parameters"]["language"] == "javaScript"
+            assert ct["parameters"]["specifyInputSchema"] is False
             assert "query" in ct["parameters"]["jsCode"]
             assert "JSON.stringify" in ct["parameters"]["jsCode"]
             assert wf["connections"][ct["name"]]["ai_tool"][0][0]["node"] == "AI Agent"
