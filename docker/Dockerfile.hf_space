@@ -13,6 +13,7 @@ ENV N8N_PORT=7860 \
     N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true \
     GENERIC_TIMEZONE=Europe/Bratislava \
     TZ=Europe/Bratislava \
+    N8N_BLOCK_ENV_ACCESS_IN_NODE=false \
     DB_TYPE=postgresdb \
     DB_POSTGRESDB_PORT=5432 \
     DB_POSTGRESDB_SSL_ENABLED=true \
