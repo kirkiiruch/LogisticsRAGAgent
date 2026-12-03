@@ -160,7 +160,7 @@
       "id": "20000000-0000-4000-8000-000000000207",
       "name": "AI Agent",
       "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.8,
+      "typeVersion": 2.2,
       "position": [
         1420,
         320
@@ -497,7 +497,7 @@
       "id": "20000000-0000-4000-8000-000000000220",
       "name": "Respond Agent Result",
       "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
+      "typeVersion": 1.5,
       "position": [
         2040,
         320

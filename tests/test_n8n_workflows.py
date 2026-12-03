@@ -246,6 +246,8 @@ class TestAgentWorkflow:
         assert nodes["Simple Memory"]["parameters"]["contextWindowLength"] <= 6
         assert nodes["AI Agent"]["parameters"]["options"]["maxIterations"] >= 8
         assert nodes["AI Agent"]["parameters"]["options"]["enableStreaming"] is True
+        assert nodes["AI Agent"]["typeVersion"] >= 2.1
+        assert nodes["Respond Agent Result"]["typeVersion"] >= 1.5
 
         # Calendar / time context node & prompt injection
         date_node = nodes["Prepare Date & Context"]

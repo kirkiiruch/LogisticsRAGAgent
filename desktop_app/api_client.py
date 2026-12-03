@@ -445,6 +445,9 @@ class LogisticsApiClient:
             or ""
         ).strip()
 
+        if not answer and not final_meta:
+            return self.send_chat(message=cleaned_message, session_id=session_id, language=language)
+
         return ChatResponse(
             answer=answer,
             used_tools=_normalize_used_tools(final_meta.get("used_tools")),
