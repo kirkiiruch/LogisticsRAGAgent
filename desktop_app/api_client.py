@@ -346,6 +346,7 @@ class LogisticsApiClient:
         stream_url = self._get_stream_webhook_url()
         headers = self._build_headers()
         headers["Accept"] = "text/event-stream, application/x-ndjson, application/json"
+        headers["Accept-Encoding"] = "identity"
 
         try:
             response = self.session.post(
@@ -377,7 +378,7 @@ class LogisticsApiClient:
         final_meta: dict[str, Any] = {}
 
         try:
-            for raw_line in response.iter_lines(decode_unicode=True):
+            for raw_line in response.iter_lines(chunk_size=1, decode_unicode=True):
                 if not raw_line:
                     continue
                 line = raw_line.strip()

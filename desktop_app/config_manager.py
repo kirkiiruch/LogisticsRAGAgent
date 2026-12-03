@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +64,7 @@ class AppConfig:
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     session_id: str = ""
     appearance_mode: str = "System"
+    known_files: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.language = normalize_language(self.language)
@@ -79,6 +80,12 @@ class AppConfig:
         self.timeout_seconds = _normalize_timeout(self.timeout_seconds)
         self.session_id = str(self.session_id or "").strip() or str(uuid.uuid4())
         self.appearance_mode = _normalize_appearance_mode(self.appearance_mode)
+        if isinstance(self.known_files, dict):
+            self.known_files = {
+                str(k): str(v) for k, v in self.known_files.items() if k and v
+            }
+        else:
+            self.known_files = {}
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -119,6 +126,7 @@ class ConfigManager:
                         ),
                         session_id=data.get("session_id", ""),
                         appearance_mode=data.get("appearance_mode", "System"),
+                        known_files=data.get("known_files", {}),
                     )
                     if not data.get("session_id"):
                         self.save(loaded)
@@ -155,3 +163,11 @@ class ConfigManager:
         new_id = str(uuid.uuid4())
         self.update(session_id=new_id)
         return new_id
+
+    def register_known_file(self, filename: str, file_path: str | Path) -> None:
+        """Persist a local path mapping for an uploaded document."""
+        if not filename or not file_path:
+            return
+        updated = dict(self.config.known_files)
+        updated[str(filename)] = str(file_path)
+        self.update(known_files=updated)

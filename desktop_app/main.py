@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import subprocess
 import sys
 import threading
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog
@@ -66,6 +71,13 @@ class LogisticsRAGApp(ctk.CTk):
         self.upload_logs: list[dict[str, Any]] = []
         self.indexed_files: list[IndexedFile] = []
         self._streaming_body_label: ctk.CTkLabel | None = None
+        self._loading_anim_active: bool = False
+        self._loading_start_ts: float = 0.0
+        self._loading_frame_idx: int = 0
+        self._loading_target_msg: dict[str, Any] | None = None
+        self._stream_queue: deque[str] = deque()
+        self._stream_pump_active: bool = False
+        self._pending_stream_result: tuple[ChatResponse, dict[str, Any] | None] | None = None
         self._chat_status_key: str = "status_idle"
         self._kb_status_state: tuple[str, dict[str, Any]] | None = None
         self._settings_status_state: tuple[str, dict[str, Any], str] | None = None
@@ -94,8 +106,10 @@ class LogisticsRAGApp(ctk.CTk):
         self._build_kb_tab()
         self._build_settings_tab()
 
+        self._load_kb_cache()
         self._select_tab("chat")
         self.apply_language()
+        self.after(300, lambda: self._refresh_kb_files(silent=True))
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -915,23 +929,28 @@ class LogisticsRAGApp(ctk.CTk):
         )
         self._set_chat_status("status_sending")
         self._set_busy(True)
+        self._stream_queue.clear()
+        self._stream_pump_active = False
+        self._pending_stream_result = None
 
         stream_msg: dict[str, Any] = {
             "role": "agent",
-            "text": "...",
+            "text": f"⠋ {self._tr('chat_thinking')}... (0 s)",
             "used_tools": [],
             "sources": [],
             "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
             "streaming": True,
+            "waiting_first_token": True,
         }
         self.chat_messages.append(stream_msg)
         self._render_chat_messages()
+        self._start_loading_anim(stream_msg)
 
         session_id = self.config_manager.config.session_id
         lang_code = self.active_lang.lower()
 
         def on_chunk(delta: str) -> None:
-            self._schedule_ui(lambda d=delta, m=stream_msg: self._append_stream_chunk(m, d))
+            self._schedule_ui(lambda d=delta, m=stream_msg: self._enqueue_stream_chunk(m, d))
 
         def worker() -> None:
             try:
@@ -950,25 +969,95 @@ class LogisticsRAGApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _append_stream_chunk(self, target_msg: dict[str, Any], delta: str) -> None:
+    def _start_loading_anim(self, target_msg: dict[str, Any]) -> None:
+        self._loading_anim_active = True
+        self._loading_start_ts = time.monotonic()
+        self._loading_frame_idx = 0
+        self._loading_target_msg = target_msg
+        self._tick_loading_anim()
+
+    def _stop_loading_anim(self) -> None:
+        self._loading_anim_active = False
+        self._loading_target_msg = None
+
+    def _tick_loading_anim(self) -> None:
+        if not self._loading_anim_active or self._closing:
+            return
+        frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+        frame = frames[self._loading_frame_idx % len(frames)]
+        self._loading_frame_idx += 1
+        elapsed = int(time.monotonic() - self._loading_start_ts)
+        txt = f"{frame} {self._tr('chat_thinking')}... ({elapsed} s)"
+        if self._loading_target_msg is not None and self._loading_target_msg.get("waiting_first_token"):
+            self._loading_target_msg["text"] = txt
+            if self._streaming_body_label is not None:
+                try:
+                    self._streaming_body_label.configure(text=txt)
+                except Exception:  # noqa: BLE001
+                    pass
+        self.after(150, self._tick_loading_anim)
+
+    def _enqueue_stream_chunk(self, target_msg: dict[str, Any], delta: str) -> None:
         if not delta:
             return
+        self._stop_loading_anim()
         if self._chat_status_key != "status_streaming":
             self._set_chat_status("status_streaming")
-        if target_msg.get("text") == "..." and target_msg.get("streaming"):
-            target_msg["text"] = delta
-        else:
-            target_msg["text"] = str(target_msg.get("text", "")) + delta
-        if self._streaming_body_label is not None:
-            try:
-                self._streaming_body_label.configure(text=target_msg["text"])
-                canvas = getattr(self.chat_scroll, "_parent_canvas", None)
-                if canvas is not None:
-                    canvas.yview_moveto(1.0)
-            except Exception:  # noqa: BLE001
-                pass
+        if target_msg.get("waiting_first_token"):
+            target_msg["waiting_first_token"] = False
+            target_msg["text"] = ""
+        step = 10
+        for i in range(0, len(delta), step):
+            self._stream_queue.append(delta[i : i + step])
+        if not self._stream_pump_active:
+            self._stream_pump_active = True
+            self._pump_stream_queue(target_msg)
+
+    def _pump_stream_queue(self, target_msg: dict[str, Any]) -> None:
+        if self._closing:
+            self._stream_pump_active = False
+            return
+        if self._stream_queue:
+            piece = self._stream_queue.popleft()
+            target_msg["text"] = str(target_msg.get("text", "")) + piece
+            if self._streaming_body_label is not None:
+                try:
+                    self._streaming_body_label.configure(text=target_msg["text"])
+                    canvas = getattr(self.chat_scroll, "_parent_canvas", None)
+                    if canvas is not None:
+                        canvas.yview_moveto(1.0)
+                except Exception:  # noqa: BLE001
+                    pass
+            self.after(16, lambda m=target_msg: self._pump_stream_queue(m))
+            return
+
+        self._stream_pump_active = False
+        if self._pending_stream_result is not None:
+            res, pending_msg = self._pending_stream_result
+            self._pending_stream_result = None
+            self._finalize_chat_success(res, pending_msg)
 
     def _handle_chat_success(
+        self,
+        result: ChatResponse,
+        target_msg: dict[str, Any] | None = None,
+    ) -> None:
+        self._stop_loading_anim()
+        if (
+            target_msg is not None
+            and target_msg in self.chat_messages
+            and target_msg.get("waiting_first_token")
+            and result.answer
+        ):
+            self._pending_stream_result = (result, target_msg)
+            self._enqueue_stream_chunk(target_msg, result.answer)
+            return
+        if self._stream_pump_active or self._stream_queue:
+            self._pending_stream_result = (result, target_msg)
+            return
+        self._finalize_chat_success(result, target_msg)
+
+    def _finalize_chat_success(
         self,
         result: ChatResponse,
         target_msg: dict[str, Any] | None = None,
@@ -981,6 +1070,7 @@ class LogisticsRAGApp(ctk.CTk):
             target_msg["used_tools"] = result.used_tools
             target_msg["sources"] = result.sources
             target_msg["streaming"] = False
+            target_msg["waiting_first_token"] = False
             target_msg["timestamp"] = datetime.now(timezone.utc).strftime("%H:%M:%S")
         else:
             self.chat_messages.append(
@@ -999,6 +1089,10 @@ class LogisticsRAGApp(ctk.CTk):
         error: ApiError,
         target_msg: dict[str, Any] | None = None,
     ) -> None:
+        self._stop_loading_anim()
+        self._stream_queue.clear()
+        self._stream_pump_active = False
+        self._pending_stream_result = None
         self._set_busy(False)
         self._set_chat_status("status_error")
         self._streaming_body_label = None
@@ -1056,33 +1150,68 @@ class LogisticsRAGApp(ctk.CTk):
             card = ctk.CTkFrame(self.chat_scroll, fg_color=bg, corner_radius=10)
             card.grid(row=idx, column=0, padx=8, pady=6, sticky="ew")
 
-            meta_text = f"{role_label}  •  {msg.get('timestamp', '')}"
-            ctk.CTkLabel(
-                card,
-                text=meta_text,
-                font=ctk.CTkFont(size=11, weight="bold"),
-                text_color=("gray30", "gray75"),
-                anchor="w",
-            ).pack(fill="x", padx=14, pady=(10, 2))
-
             if "i18n_key" in msg:
                 body_text = self._tr(msg["i18n_key"], **msg.get("i18n_kwargs", {}))
             else:
                 body_text = str(msg.get("text", ""))
 
-            body_lbl = ctk.CTkLabel(
-                card,
-                text=body_text,
-                font=ctk.CTkFont(size=13),
-                anchor="w",
-                justify="left",
-                wraplength=680,
-            )
-            body_lbl.pack(fill="x", padx=14, pady=(2, 8))
-            if msg.get("streaming"):
-                self._streaming_body_label = body_lbl
+            header_row = ctk.CTkFrame(card, fg_color="transparent")
+            header_row.pack(fill="x", padx=14, pady=(10, 2))
 
-            if role == "agent":
+            meta_text = f"{role_label}  •  {msg.get('timestamp', '')}"
+            ctk.CTkLabel(
+                header_row,
+                text=meta_text,
+                font=ctk.CTkFont(size=11, weight="bold"),
+                text_color=("gray30", "gray75"),
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+
+            if role in ("user", "agent") and not msg.get("streaming") and body_text:
+                copy_btn = ctk.CTkButton(
+                    header_row,
+                    text=self._tr("chat_copy_btn"),
+                    width=88,
+                    height=22,
+                    font=ctk.CTkFont(size=11),
+                    fg_color=("gray78", "gray32"),
+                    hover_color=("gray68", "gray42"),
+                    text_color=("gray10", "gray92"),
+                )
+                copy_btn.configure(
+                    command=lambda txt=body_text, b=copy_btn: self._copy_to_clipboard(txt, b)
+                )
+                copy_btn.pack(side="right")
+
+            if msg.get("streaming") or role in ("system", "error"):
+                body_lbl = ctk.CTkLabel(
+                    card,
+                    text=body_text,
+                    font=ctk.CTkFont(size=13),
+                    anchor="w",
+                    justify="left",
+                    wraplength=680,
+                )
+                body_lbl.pack(fill="x", padx=14, pady=(2, 8))
+                if msg.get("streaming"):
+                    self._streaming_body_label = body_lbl
+            else:
+                line_count = sum(max(1, (len(line) // 82) + 1) for line in (body_text.splitlines() or [""]))
+                box_height = min(460, max(36, line_count * 20 + 12))
+                textbox = ctk.CTkTextbox(
+                    card,
+                    height=box_height,
+                    fg_color=bg,
+                    border_width=0,
+                    font=ctk.CTkFont(size=13),
+                    wrap="word",
+                    activate_scrollbars=line_count > 20,
+                )
+                textbox.insert("1.0", body_text)
+                textbox.configure(state="disabled")
+                textbox.pack(fill="x", padx=10, pady=(2, 6))
+
+            if role == "agent" and not msg.get("streaming"):
                 used_tools = msg.get("used_tools") or []
                 tools_text = (
                     ", ".join(used_tools) if used_tools else self._tr("chat_no_tools")
@@ -1099,26 +1228,76 @@ class LogisticsRAGApp(ctk.CTk):
 
                 sources = msg.get("sources") or []
                 if sources:
-                    source_lines: list[str] = []
+                    ctk.CTkLabel(
+                        card,
+                        text=self._tr("chat_sources_label"),
+                        font=ctk.CTkFont(size=11, weight="bold"),
+                        text_color=("gray30", "gray72"),
+                        anchor="w",
+                    ).pack(fill="x", padx=14, pady=(0, 2))
                     for src in sources:
                         fname = src.get("filename") or "?"
                         cat = src.get("category") or ""
-                        snippet = src.get("snippet") or ""
-                        line = f"• {fname}"
-                        if cat:
-                            line += f" [{cat}]"
-                        if snippet:
-                            line += f": {snippet[:140]}"
-                        source_lines.append(line)
-                    ctk.CTkLabel(
-                        card,
-                        text=f"{self._tr('chat_sources_label')}\n" + "\n".join(source_lines),
-                        font=ctk.CTkFont(size=11),
-                        text_color=("gray30", "gray72"),
-                        anchor="w",
-                        justify="left",
-                        wraplength=680,
-                    ).pack(fill="x", padx=14, pady=(0, 10))
+                        link_text = f"📄 {fname}" + (f" [{cat}]" if cat else "")
+                        ctk.CTkButton(
+                            card,
+                            text=link_text,
+                            anchor="w",
+                            height=24,
+                            fg_color="transparent",
+                            hover_color=("gray82", "gray30"),
+                            text_color=("#1d4ed8", "#60a5fa"),
+                            font=ctk.CTkFont(size=11, underline=True),
+                            command=lambda fn=fname: self._open_source_file(fn),
+                        ).pack(fill="x", padx=18, pady=(0, 2))
+                    ctk.CTkFrame(card, height=6, fg_color="transparent").pack()
+
+    def _copy_to_clipboard(self, text: str, btn: ctk.CTkButton | None = None) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update_idletasks()
+        if btn is not None:
+            btn.configure(text=self._tr("chat_copied_btn"))
+            self.after(
+                1500,
+                lambda b=btn: b.configure(text=self._tr("chat_copy_btn")) if b.winfo_exists() else None,
+            )
+
+    def _resolve_source_path(self, filename: str) -> Path | None:
+        known = self.config_manager.config.known_files.get(filename)
+        if known:
+            p = Path(known)
+            if p.exists() and p.is_file():
+                return p
+        candidates = [
+            _APP_DIR.parent / "n8n" / "sample_docs" / filename,
+            Path.cwd() / "mvp" / "n8n" / "sample_docs" / filename,
+            Path.cwd() / "n8n" / "sample_docs" / filename,
+        ]
+        for cand in candidates:
+            if cand.exists() and cand.is_file():
+                return cand
+        return None
+
+    def _open_source_file(self, filename: str) -> None:
+        target = self._resolve_source_path(filename)
+        if target is None:
+            self.chat_messages.append(
+                {
+                    "role": "system",
+                    "i18n_key": "chat_open_file_missing",
+                    "i18n_kwargs": {"filename": filename},
+                    "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                }
+            )
+            self._render_chat_messages()
+            return
+        if sys.platform.startswith("win"):
+            os.startfile(str(target))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target)])
 
     # ------------------------------------------------------------------
     # Knowledge Base Tab Logic
@@ -1170,7 +1349,7 @@ class LogisticsRAGApp(ctk.CTk):
                     file_path=target_path,
                     category=cat_key,
                 )
-                self._schedule_ui(lambda r=res: self._handle_upload_success(r))
+                self._schedule_ui(lambda r=res, p=target_path: self._handle_upload_success(r, p))
             except ApiError as exc:
                 self._schedule_ui(lambda e=exc: self._handle_upload_error(target_path.name, cat_key, e))
             except Exception as exc:  # noqa: BLE001
@@ -1179,8 +1358,10 @@ class LogisticsRAGApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _handle_upload_success(self, res: IngestResponse) -> None:
+    def _handle_upload_success(self, res: IngestResponse, source_path: Path | None = None) -> None:
         self._set_busy(False)
+        if source_path is not None:
+            self.config_manager.register_known_file(res.filename, source_path)
         self._kb_status_state = (
             "kb_upload_success",
             {"filename": res.filename, "chunks": res.chunks_indexed},
@@ -1193,16 +1374,31 @@ class LogisticsRAGApp(ctk.CTk):
             ),
             text_color=("#15803d", "#4ade80"),
         )
+        cat_resolved = res.category if res.category in CATEGORY_KEYS else self.selected_category_key
         self.upload_logs.insert(
             0,
             {
                 "timestamp": res.uploaded_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "filename": res.filename,
-                "category_key": res.category if res.category in CATEGORY_KEYS else self.selected_category_key,
+                "category_key": cat_resolved,
                 "status": f"OK ({res.chunks_indexed})",
                 "ok": True,
             },
         )
+        # Update local indexed list immediately & persist cache
+        existing = [f for f in self.indexed_files if f.filename != res.filename]
+        existing.append(
+            IndexedFile(
+                filename=res.filename,
+                category=cat_resolved,
+                doc_type=res.doc_type,
+                uploaded_at=res.uploaded_at,
+                chunks=res.chunks_indexed,
+            )
+        )
+        self.indexed_files = sorted(existing, key=lambda x: x.filename.lower())
+        self._save_kb_cache()
+        self._render_indexed_files()
         self._render_upload_logs()
         self._refresh_kb_files(silent=True)
 
@@ -1281,8 +1477,61 @@ class LogisticsRAGApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _kb_cache_path(self) -> Path:
+        return self.config_manager.config_path.parent / "kb_cache.json"
+
+    def _load_kb_cache(self) -> None:
+        cache_path = self._kb_cache_path()
+        if not cache_path.exists():
+            return
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                files = raw.get("indexed_files") or []
+                self.indexed_files = [
+                    IndexedFile(
+                        filename=str(item.get("filename") or ""),
+                        category=str(item.get("category") or "smernica"),
+                        doc_type=str(item.get("doc_type") or "guideline"),
+                        uploaded_at=str(item.get("uploaded_at") or ""),
+                        chunks=int(item.get("chunks") or 0),
+                    )
+                    for item in files
+                    if isinstance(item, dict) and item.get("filename")
+                ]
+                logs = raw.get("upload_logs") or []
+                if isinstance(logs, list):
+                    self.upload_logs = [x for x in logs if isinstance(x, dict)][:50]
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _save_kb_cache(self) -> None:
+        cache_path = self._kb_cache_path()
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "indexed_files": [
+                    {
+                        "filename": f.filename,
+                        "category": f.category,
+                        "doc_type": f.doc_type,
+                        "uploaded_at": f.uploaded_at,
+                        "chunks": f.chunks,
+                    }
+                    for f in self.indexed_files
+                ],
+                "upload_logs": self.upload_logs[:50],
+            }
+            cache_path.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
     def _handle_kb_list_success(self, files: list[IndexedFile]) -> None:
         self.indexed_files = files
+        self._save_kb_cache()
         self._render_indexed_files()
 
     def _handle_kb_manage_error(self, error: ApiError) -> None:
@@ -1323,6 +1572,7 @@ class LogisticsRAGApp(ctk.CTk):
             text_color=("#15803d", "#4ade80"),
         )
         self.indexed_files = [f for f in self.indexed_files if f.filename != filename]
+        self._save_kb_cache()
         self._render_indexed_files()
 
     def _render_indexed_files(self) -> None:
