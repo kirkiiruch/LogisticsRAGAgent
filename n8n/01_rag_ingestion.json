@@ -84,7 +84,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const raw = $input.first();\nconst payload = raw.json || {};\nconst body = (payload.body && typeof payload.body === 'object') ? payload.body : payload;\n\nconst categoryMap = {\n  faktura: 'invoice',\n  pokladnicny_doklad: 'receipt',\n  zmluva: 'contract',\n  smernica: 'guideline'\n};\n\nconst category = String(body.category || 'smernica').trim().toLowerCase();\nconst doc_type = String(body.doc_type || categoryMap[category] || category).trim().toLowerCase();\nconst uploaded_at = String(body.uploaded_at || new Date().toISOString());\n\nif (typeof body.text === 'string' && body.text.trim().length > 0) {\n  const filename = String(body.filename || 'inline_document.txt').trim();\n  return [{\n    json: {\n      source_mode: 'json',\n      text: body.text.trim(),\n      filename,\n      category,\n      doc_type,\n      uploaded_at\n    }\n  }];\n}\n\nconst bin = raw.binary || {};\nconst binKey = bin.file ? 'file' : (bin.data ? 'data' : Object.keys(bin)[0]);\nif (!binKey || !bin[binKey]) {\n  return [{\n    json: {\n      source_mode: 'error',\n      error_message: 'Missing binary file (field file/data) or JSON text field',\n      filename: String(body.filename || 'unknown'),\n      category,\n      doc_type,\n      uploaded_at\n    }\n  }];\n}\n\nconst binObj = bin[binKey];\nconst filename = String(body.filename || binObj.fileName || 'uploaded_document.txt').trim();\nconst lowerName = filename.toLowerCase();\nconst mime = String(binObj.mimeType || '').toLowerCase();\n\nlet source_mode = 'txt';\nif (lowerName.endsWith('.pdf') || mime.includes('pdf')) {\n  source_mode = 'pdf';\n} else if (lowerName.endsWith('.csv') || mime.includes('csv')) {\n  source_mode = 'csv';\n} else if (lowerName.endsWith('.docx') || mime.includes('wordprocessingml')) {\n  source_mode = 'docx';\n} else if (lowerName.endsWith('.txt') || mime.startsWith('text/')) {\n  source_mode = 'txt';\n} else {\n  source_mode = 'error';\n}\n\nreturn [{\n  json: {\n    source_mode,\n    filename,\n    category,\n    doc_type,\n    uploaded_at\n  },\n  binary: {\n    data: binObj\n  }\n}];"
+        "jsCode": "const raw = $input.first();\nconst payload = raw.json || {};\nconst body = (payload.body && typeof payload.body === 'object') ? payload.body : payload;\n\nconst action = String(body.action || 'upload').trim().toLowerCase();\nif (action === 'list') {\n  return [{ json: { source_mode: 'list' } }];\n}\nif (action === 'delete') {\n  return [{\n    json: {\n      source_mode: 'delete',\n      filename: String(body.filename || '').trim()\n    }\n  }];\n}\n\nconst categoryMap = {\n  faktura: 'invoice',\n  pokladnicny_doklad: 'receipt',\n  zmluva: 'contract',\n  smernica: 'guideline',\n  auto: 'auto'\n};\n\nconst category = String(body.category || 'auto').trim().toLowerCase();\nconst doc_type = String(body.doc_type || categoryMap[category] || category).trim().toLowerCase();\nconst uploaded_at = String(body.uploaded_at || new Date().toISOString());\n\nif (typeof body.text === 'string' && body.text.trim().length > 0) {\n  const filename = String(body.filename || 'inline_document.txt').trim();\n  return [{\n    json: {\n      source_mode: 'json',\n      text: body.text.trim(),\n      filename,\n      category,\n      doc_type,\n      uploaded_at\n    }\n  }];\n}\n\nconst bin = raw.binary || {};\nconst binKey = bin.file ? 'file' : (bin.data ? 'data' : Object.keys(bin)[0]);\nif (!binKey || !bin[binKey]) {\n  return [{\n    json: {\n      source_mode: 'error',\n      error_message: 'Missing binary file (field file/data) or JSON text field',\n      filename: String(body.filename || 'unknown'),\n      category,\n      doc_type,\n      uploaded_at\n    }\n  }];\n}\n\nconst binObj = bin[binKey];\nconst filename = String(body.filename || binObj.fileName || 'uploaded_document.txt').trim();\nconst lowerName = filename.toLowerCase();\nconst mime = String(binObj.mimeType || '').toLowerCase();\n\nlet source_mode = 'txt';\nif (lowerName.endsWith('.pdf') || mime.includes('pdf')) {\n  source_mode = 'pdf';\n} else if (lowerName.endsWith('.csv') || mime.includes('csv')) {\n  source_mode = 'csv';\n} else if (lowerName.endsWith('.docx') || mime.includes('wordprocessingml')) {\n  source_mode = 'docx';\n} else if (lowerName.endsWith('.txt') || mime.startsWith('text/')) {\n  source_mode = 'txt';\n} else {\n  source_mode = 'error';\n}\n\nreturn [{\n  json: {\n    source_mode,\n    filename,\n    category,\n    doc_type,\n    uploaded_at\n  },\n  binary: {\n    data: binObj\n  }\n}];"
       },
       "id": "10000000-0000-4000-8000-000000000105",
       "name": "Prepare Input",
@@ -218,6 +218,52 @@
               },
               "renameOutput": true,
               "outputKey": "docx"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.source_mode }}",
+                    "rightValue": "list",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "list"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.source_mode }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
             }
           ]
         },
@@ -266,7 +312,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const zlib = require('zlib');\nconst meta = $('Prepare Input').first().json;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nfunction extractDocxXml(buffer) {\n  let eocdOffset = -1;\n  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {\n    if (buffer.readUInt32LE(i) === 0x06054b50) {\n      eocdOffset = i;\n      break;\n    }\n  }\n  if (eocdOffset === -1) {\n    throw new Error('Invalid DOCX archive: EOCD not found');\n  }\n  const cdSize = buffer.readUInt32LE(eocdOffset + 12);\n  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);\n  let pos = cdOffset;\n  while (pos < cdOffset + cdSize) {\n    if (buffer.readUInt32LE(pos) !== 0x02014b50) break;\n    const compMethod = buffer.readUInt16LE(pos + 10);\n    const compSize = buffer.readUInt32LE(pos + 20);\n    const nameLen = buffer.readUInt16LE(pos + 28);\n    const extraLen = buffer.readUInt16LE(pos + 30);\n    const commentLen = buffer.readUInt16LE(pos + 32);\n    const localOffset = buffer.readUInt32LE(pos + 42);\n    const entryName = buffer.toString('utf8', pos + 46, pos + 46 + nameLen);\n    if (entryName === 'word/document.xml') {\n      const lfhNameLen = buffer.readUInt16LE(localOffset + 26);\n      const lfhExtraLen = buffer.readUInt16LE(localOffset + 28);\n      const dataStart = localOffset + 30 + lfhNameLen + lfhExtraLen;\n      const compressed = buffer.subarray(dataStart, dataStart + compSize);\n      const xmlBuf = compMethod === 0 ? compressed : zlib.inflateRawSync(compressed);\n      return xmlBuf.toString('utf8');\n    }\n    pos += 46 + nameLen + extraLen + commentLen;\n  }\n  throw new Error('word/document.xml not found inside DOCX');\n}\n\nlet text = '';\nif (meta.source_mode === 'docx') {\n  const xml = extractDocxXml(buf);\n  text = xml\n    .replace(/<w:p[\\s>]/g, '\\n<w:p ')\n    .replace(/<w:tab\\/>/g, '\\t')\n    .replace(/<[^>]+>/g, '')\n    .replace(/&amp;/g, '&')\n    .replace(/&lt;/g, '<')\n    .replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"')\n    .replace(/&#39;/g, \"'\")\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n} else {\n  text = buf.toString('utf8').trim();\n}\n\nreturn [{\n  json: {\n    text,\n    filename: meta.filename,\n    category: meta.category,\n    doc_type: meta.doc_type,\n    uploaded_at: meta.uploaded_at\n  }\n}];"
+        "jsCode": "const meta = $('Prepare Input').first().json;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nfunction extractDocxXml(buffer) {\n  const zlib = require('zlib');\n  let eocdOffset = -1;\n  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {\n    if (buffer.readUInt32LE(i) === 0x06054b50) {\n      eocdOffset = i;\n      break;\n    }\n  }\n  if (eocdOffset === -1) {\n    throw new Error('Invalid DOCX archive: EOCD not found');\n  }\n  const cdSize = buffer.readUInt32LE(eocdOffset + 12);\n  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);\n  let pos = cdOffset;\n  while (pos < cdOffset + cdSize) {\n    if (buffer.readUInt32LE(pos) !== 0x02014b50) break;\n    const compMethod = buffer.readUInt16LE(pos + 10);\n    const compSize = buffer.readUInt32LE(pos + 20);\n    const nameLen = buffer.readUInt16LE(pos + 28);\n    const extraLen = buffer.readUInt16LE(pos + 30);\n    const commentLen = buffer.readUInt16LE(pos + 32);\n    const localOffset = buffer.readUInt32LE(pos + 42);\n    const entryName = buffer.toString('utf8', pos + 46, pos + 46 + nameLen);\n    if (entryName === 'word/document.xml') {\n      const lfhNameLen = buffer.readUInt16LE(localOffset + 26);\n      const lfhExtraLen = buffer.readUInt16LE(localOffset + 28);\n      const dataStart = localOffset + 30 + lfhNameLen + lfhExtraLen;\n      const compressed = buffer.subarray(dataStart, dataStart + compSize);\n      const xmlBuf = compMethod === 0 ? compressed : zlib.inflateRawSync(compressed);\n      return xmlBuf.toString('utf8');\n    }\n    pos += 46 + nameLen + extraLen + commentLen;\n  }\n  throw new Error('word/document.xml not found inside DOCX');\n}\n\nlet text = '';\nif (meta.source_mode === 'docx') {\n  const xml = extractDocxXml(buf);\n  text = xml\n    .replace(/<w:p[\\s>]/g, '\\n<w:p ')\n    .replace(/<w:tab\\/>/g, '\\t')\n    .replace(/<[^>]+>/g, '')\n    .replace(/&amp;/g, '&')\n    .replace(/&lt;/g, '<')\n    .replace(/&gt;/g, '>')\n    .replace(/&quot;/g, '\"')\n    .replace(/&#39;/g, \"'\")\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n} else {\n  text = buf.toString('utf8').trim();\n}\n\nreturn [{\n  json: {\n    text,\n    filename: meta.filename,\n    category: meta.category,\n    doc_type: meta.doc_type,\n    uploaded_at: meta.uploaded_at\n  }\n}];"
       },
       "id": "10000000-0000-4000-8000-000000000109",
       "name": "Extract Text or DOCX",
@@ -296,7 +342,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const meta = $('Prepare Input').first().json;\nconst items = $input.all();\nlet text = '';\n\nif (meta.source_mode === 'csv') {\n  text = items.map((item) => {\n    const row = item.json || {};\n    return Object.entries(row)\n      .map(([k, v]) => `${k}: ${v}`)\n      .join(' | ');\n  }).filter(Boolean).join('\\n');\n} else {\n  const first = items[0] ? items[0].json : {};\n  text = String(first.text || first.data || meta.text || '').trim();\n}\n\nif (!text) {\n  throw new Error('Extracted document text is empty');\n}\n\nconst chunks_estimated = Math.max(1, Math.ceil(text.length / 680));\nreturn [{\n  json: {\n    text,\n    filename: meta.filename,\n    category: meta.category,\n    doc_type: meta.doc_type,\n    uploaded_at: meta.uploaded_at,\n    chunks_estimated\n  }\n}];"
+        "jsCode": "const meta = $('Prepare Input').first().json;\nconst items = $input.all();\nlet text = '';\n\nif (meta.source_mode === 'csv') {\n  text = items.map((item) => {\n    const row = item.json || {};\n    return Object.entries(row)\n      .map(([k, v]) => `${k}: ${v}`)\n      .join(' | ');\n  }).filter(Boolean).join('\\n');\n} else {\n  const first = items[0] ? items[0].json : {};\n  text = String(first.text || first.data || meta.text || '').trim();\n}\n\nif (!text) {\n  throw new Error('Extracted document text is empty');\n}\n\nconst categoryMap = {\n  faktura: 'invoice',\n  pokladnicny_doklad: 'receipt',\n  zmluva: 'contract',\n  smernica: 'guideline'\n};\n\nlet category = meta.category || 'smernica';\nlet doc_type = meta.doc_type || categoryMap[category] || category;\n\nif (category === 'auto') {\n  const haystack = (String(meta.filename || '') + '\\n' + text.slice(0, 4000)).toLowerCase();\n  const rules = {\n    faktura: ['faktúr', 'faktura', 'invoice', 'rechn', 'счет', 'счёт', 'iban', 'dph', 'vat', 'splatnos', 'dodávateľ'],\n    pokladnicny_doklad: ['pokladni', 'doklad', 'účtenk', 'bloček', 'receipt', 'ekasa', 'чек', 'квитанц', 'pokladničn'],\n    zmluva: ['zmluv', 'contract', 'agreement', 'договор', 'контракт', 'dodatok', 'zmluvné strany'],\n    smernica: ['smernic', 'tarif', 'cmr', 'reklam', 'postup', 'sop', 'limit', 'príručk', 'guideline', 'policy', 'инструкц', 'регламент', 'тариф', 'náhrad']\n  };\n  let bestCat = '';\n  let bestScore = 0;\n  for (const [cat, kws] of Object.entries(rules)) {\n    let score = 0;\n    for (const kw of kws) {\n      if (haystack.includes(kw)) score += 1;\n    }\n    if (score > bestScore) {\n      bestScore = score;\n      bestCat = cat;\n    }\n  }\n  if (bestScore > 0 && bestCat) {\n    category = bestCat;\n  } else {\n    try {\n      const resp = await fetch('http://host.docker.internal:11435/api/generate', {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify({\n          model: 'qwen2.5:3b',\n          prompt: 'Classify this logistics document into exactly one key: faktura, pokladnicny_doklad, zmluva, smernica. Reply with ONLY the key.\\nFilename: ' + meta.filename + '\\nText: ' + text.slice(0, 1000),\n          stream: false\n        }),\n        signal: AbortSignal.timeout(8000)\n      });\n      if (resp.ok) {\n        const data = await resp.json();\n        const ans = String(data.response || '').trim().toLowerCase();\n        for (const k of Object.keys(categoryMap)) {\n          if (ans.includes(k)) { category = k; break; }\n        }\n      }\n    } catch (_err) {\n      // fallback below\n    }\n    if (!categoryMap[category]) category = 'smernica';\n  }\n  doc_type = categoryMap[category] || 'guideline';\n}\n\n// Deduplication / Upsert: remove any existing points for the same filename before inserting\ntry {\n  await fetch('http://qdrant:6333/collections/logistics_docs/points/delete?wait=true', {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({\n      filter: {\n        must: [{ key: 'metadata.filename', match: { value: meta.filename } }]\n      }\n    }),\n    signal: AbortSignal.timeout(8000)\n  });\n} catch (_err) {\n  // Collection may not exist on first upload; ignore\n}\n\nconst chunks_estimated = Math.max(1, Math.ceil(text.length / 680));\nreturn [{\n  json: {\n    text,\n    filename: meta.filename,\n    category,\n    doc_type,\n    uploaded_at: meta.uploaded_at,\n    chunks_estimated\n  }\n}];"
       },
       "id": "10000000-0000-4000-8000-000000000111",
       "name": "Build Document Item",
@@ -433,6 +479,48 @@
         2420,
         220
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const filesMap = new Map();\nlet nextOffset = null;\ntry {\n  for (let page = 0; page < 10; page++) {\n    const body = { limit: 250, with_payload: true, with_vector: false };\n    if (nextOffset !== null && nextOffset !== undefined) body.offset = nextOffset;\n    const resp = await fetch('http://qdrant:6333/collections/logistics_docs/points/scroll', {\n      method: 'POST',\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify(body),\n      signal: AbortSignal.timeout(8000)\n    });\n    if (!resp.ok) break;\n    const data = await resp.json();\n    const pts = (data.result && data.result.points) ? data.result.points : [];\n    for (const pt of pts) {\n      const meta = (pt.payload && pt.payload.metadata) ? pt.payload.metadata : (pt.payload || {});\n      const fname = String(meta.filename || '').trim();\n      if (!fname) continue;\n      if (!filesMap.has(fname)) {\n        filesMap.set(fname, {\n          filename: fname,\n          category: String(meta.category || 'smernica'),\n          doc_type: String(meta.doc_type || 'guideline'),\n          uploaded_at: String(meta.uploaded_at || ''),\n          chunks: 0\n        });\n      }\n      filesMap.get(fname).chunks += 1;\n    }\n    nextOffset = data.result ? data.result.next_page_offset : null;\n    if (!nextOffset) break;\n  }\n} catch (_err) {\n  // Return empty list if collection missing\n}\nconst files = Array.from(filesMap.values()).sort((a, b) => a.filename.localeCompare(b.filename));\nreturn [{ json: { status: 'ok', collection: 'logistics_docs', files } }];"
+      },
+      "id": "kb-list-files",
+      "name": "KB List Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        740
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const filename = String($json.filename || '').trim();\nif (!filename) {\n  return [{ json: { status: 'error', message: 'Missing filename' } }];\n}\ntry {\n  const resp = await fetch('http://qdrant:6333/collections/logistics_docs/points/delete?wait=true', {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({\n      filter: {\n        must: [{ key: 'metadata.filename', match: { value: filename } }]\n      }\n    }),\n    signal: AbortSignal.timeout(8000)\n  });\n  return [{ json: { status: 'ok', filename, deleted: resp.ok } }];\n} catch (err) {\n  return [{ json: { status: 'error', filename, message: String(err.message || err) } }];\n}"
+      },
+      "id": "kb-delete-file",
+      "name": "KB Delete File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-kb-manage",
+      "name": "Respond KB Manage",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1640,
+        820
+      ]
     }
   ],
   "connections": {
@@ -520,6 +608,20 @@
         [
           {
             "node": "Extract Text or DOCX",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "KB List Files",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "KB Delete File",
             "type": "main",
             "index": 0
           }
@@ -626,6 +728,28 @@
         [
           {
             "node": "Respond Ingestion Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KB List Files": {
+      "main": [
+        [
+          {
+            "node": "Respond KB Manage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KB Delete File": {
+      "main": [
+        [
+          {
+            "node": "Respond KB Manage",
             "type": "main",
             "index": 0
           }

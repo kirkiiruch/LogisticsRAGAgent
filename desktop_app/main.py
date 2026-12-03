@@ -21,6 +21,7 @@ from api_client import (
     ApiError,
     ChatResponse,
     ConnectionCheckResult,
+    IndexedFile,
     IngestResponse,
     LogisticsApiClient,
     is_valid_http_url,
@@ -63,6 +64,8 @@ class LogisticsRAGApp(ctk.CTk):
         # Dynamic state records so all visible messages/logs re-translate on language switch.
         self.chat_messages: list[dict[str, Any]] = []
         self.upload_logs: list[dict[str, Any]] = []
+        self.indexed_files: list[IndexedFile] = []
+        self._streaming_body_label: ctk.CTkLabel | None = None
         self._chat_status_key: str = "status_idle"
         self._kb_status_state: tuple[str, dict[str, Any]] | None = None
         self._settings_status_state: tuple[str, dict[str, Any], str] | None = None
@@ -353,6 +356,7 @@ class LogisticsRAGApp(ctk.CTk):
     def _build_kb_tab(self) -> None:
         self.kb_tab = ctk.CTkFrame(self.main_container, fg_color="transparent")
         self.kb_tab.grid_rowconfigure(2, weight=1)
+        self.kb_tab.grid_rowconfigure(3, weight=1)
         self.kb_tab.grid_columnconfigure(0, weight=1)
 
         kb_header_card = ctk.CTkFrame(self.kb_tab)
@@ -436,8 +440,54 @@ class LogisticsRAGApp(ctk.CTk):
         )
         self.kb_status_lbl.grid(row=2, column=1, columnspan=2, padx=(6, 14), pady=(8, 14), sticky="ew")
 
+        indexed_card = ctk.CTkFrame(self.kb_tab)
+        indexed_card.grid(row=2, column=0, sticky="nsew", pady=(0, 12))
+        indexed_card.grid_rowconfigure(2, weight=1)
+        indexed_card.grid_columnconfigure(0, weight=1)
+
+        idx_top = ctk.CTkFrame(indexed_card, fg_color="transparent")
+        idx_top.grid(row=0, column=0, padx=14, pady=(10, 6), sticky="ew")
+        idx_top.grid_columnconfigure(0, weight=1)
+
+        self.kb_indexed_header_lbl = ctk.CTkLabel(
+            idx_top,
+            text="",
+            font=ctk.CTkFont(size=15, weight="bold"),
+            anchor="w",
+        )
+        self.kb_indexed_header_lbl.grid(row=0, column=0, sticky="w")
+
+        self.kb_refresh_btn = ctk.CTkButton(
+            idx_top,
+            text="",
+            width=140,
+            height=30,
+            command=self._refresh_kb_files,
+        )
+        self.kb_refresh_btn.grid(row=0, column=1, sticky="e")
+
+        idx_cols = ctk.CTkFrame(indexed_card, fg_color=("gray86", "gray22"))
+        idx_cols.grid(row=1, column=0, padx=14, pady=(0, 4), sticky="ew")
+        idx_cols.grid_columnconfigure(0, weight=3)
+        idx_cols.grid_columnconfigure(1, weight=2)
+        idx_cols.grid_columnconfigure(2, weight=1)
+        idx_cols.grid_columnconfigure(3, weight=1)
+
+        self.kb_idx_col_file_lbl = ctk.CTkLabel(idx_cols, text="", font=ctk.CTkFont(weight="bold"), anchor="w")
+        self.kb_idx_col_file_lbl.grid(row=0, column=0, padx=8, pady=5, sticky="w")
+        self.kb_idx_col_cat_lbl = ctk.CTkLabel(idx_cols, text="", font=ctk.CTkFont(weight="bold"), anchor="w")
+        self.kb_idx_col_cat_lbl.grid(row=0, column=1, padx=8, pady=5, sticky="w")
+        self.kb_idx_col_chunks_lbl = ctk.CTkLabel(idx_cols, text="", font=ctk.CTkFont(weight="bold"), anchor="w")
+        self.kb_idx_col_chunks_lbl.grid(row=0, column=2, padx=8, pady=5, sticky="w")
+        self.kb_idx_col_action_lbl = ctk.CTkLabel(idx_cols, text="", font=ctk.CTkFont(weight="bold"), anchor="e")
+        self.kb_idx_col_action_lbl.grid(row=0, column=3, padx=8, pady=5, sticky="e")
+
+        self.kb_indexed_scroll = ctk.CTkScrollableFrame(indexed_card, height=130)
+        self.kb_indexed_scroll.grid(row=2, column=0, padx=14, pady=(0, 10), sticky="nsew")
+        self.kb_indexed_scroll.grid_columnconfigure(0, weight=1)
+
         log_card = ctk.CTkFrame(self.kb_tab)
-        log_card.grid(row=2, column=0, sticky="nsew")
+        log_card.grid(row=3, column=0, sticky="nsew")
         log_card.grid_rowconfigure(2, weight=1)
         log_card.grid_columnconfigure(0, weight=1)
 
@@ -614,6 +664,8 @@ class LogisticsRAGApp(ctk.CTk):
             self.chat_tab.grid(row=0, column=0, sticky="nsew")
         elif tab_name == "kb":
             self.kb_tab.grid(row=0, column=0, sticky="nsew")
+            if not self.is_busy and is_valid_http_url(self.api_client.ingest_webhook_url):
+                self._refresh_kb_files(silent=True)
         elif tab_name == "settings":
             self.settings_tab.grid(row=0, column=0, sticky="nsew")
 
@@ -729,12 +781,21 @@ class LogisticsRAGApp(ctk.CTk):
             key, kwargs = self._kb_status_state
             self.kb_status_lbl.configure(text=self._tr(key, **kwargs))
 
+        self.kb_indexed_header_lbl.configure(text=self._tr("kb_indexed_header"))
+        self.kb_refresh_btn.configure(text=self._tr("kb_refresh_btn"))
+        self.kb_idx_col_file_lbl.configure(text=self._tr("kb_col_filename"))
+        self.kb_idx_col_cat_lbl.configure(text=self._tr("kb_col_category"))
+        self.kb_idx_col_chunks_lbl.configure(text=self._tr("kb_col_chunks"))
+        self.kb_idx_col_action_lbl.configure(text=self._tr("kb_col_action"))
+        self._render_indexed_files()
+
         self.kb_log_header_lbl.configure(text=self._tr("kb_log_header"))
         self.kb_col_time_lbl.configure(text=self._tr("kb_col_time"))
         self.kb_col_file_lbl.configure(text=self._tr("kb_col_filename"))
         self.kb_col_cat_lbl.configure(text=self._tr("kb_col_category"))
         self.kb_col_status_lbl.configure(text=self._tr("kb_col_status"))
         self._render_upload_logs()
+        self._refresh_kb_files(silent=True)
 
         # Settings tab
         self.settings_header_lbl.configure(text=self._tr("settings_header"))
@@ -767,12 +828,14 @@ class LogisticsRAGApp(ctk.CTk):
         colors = {
             "status_idle": ("gray82", "gray28"),
             "status_sending": ("#d97706", "#b45309"),
+            "status_streaming": ("#2563eb", "#1d4ed8"),
             "status_done": ("#15803d", "#166534"),
             "status_error": ("#b91c1c", "#991b1b"),
         }
         text_colors = {
             "status_idle": ("gray15", "gray92"),
             "status_sending": ("white", "white"),
+            "status_streaming": ("white", "white"),
             "status_done": ("white", "white"),
             "status_error": ("white", "white"),
         }
@@ -787,6 +850,7 @@ class LogisticsRAGApp(ctk.CTk):
         state = "disabled" if busy else "normal"
         self.chat_send_btn.configure(state=state)
         self.kb_upload_btn.configure(state=state)
+        self.kb_refresh_btn.configure(state=state)
         self.settings_test_btn.configure(state=state)
         for btn, _, _ in self.preset_buttons:
             btn.configure(state=state)
@@ -851,44 +915,95 @@ class LogisticsRAGApp(ctk.CTk):
         )
         self._set_chat_status("status_sending")
         self._set_busy(True)
+
+        stream_msg: dict[str, Any] = {
+            "role": "agent",
+            "text": "...",
+            "used_tools": [],
+            "sources": [],
+            "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+            "streaming": True,
+        }
+        self.chat_messages.append(stream_msg)
         self._render_chat_messages()
 
         session_id = self.config_manager.config.session_id
         lang_code = self.active_lang.lower()
 
+        def on_chunk(delta: str) -> None:
+            self._schedule_ui(lambda d=delta, m=stream_msg: self._append_stream_chunk(m, d))
+
         def worker() -> None:
             try:
-                result = self.api_client.send_chat(
+                result = self.api_client.send_chat_stream(
                     message=message,
                     session_id=session_id,
                     language=lang_code,
+                    on_chunk=on_chunk,
                 )
-                self._schedule_ui(lambda r=result: self._handle_chat_success(r))
+                self._schedule_ui(lambda r=result, m=stream_msg: self._handle_chat_success(r, m))
             except ApiError as exc:
-                self._schedule_ui(lambda e=exc: self._handle_chat_error(e))
+                self._schedule_ui(lambda e=exc, m=stream_msg: self._handle_chat_error(e, m))
             except Exception as exc:  # noqa: BLE001
                 err = ApiError("unknown", detail=str(exc))
-                self._schedule_ui(lambda e=err: self._handle_chat_error(e))
+                self._schedule_ui(lambda e=err, m=stream_msg: self._handle_chat_error(e, m))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _handle_chat_success(self, result: ChatResponse) -> None:
+    def _append_stream_chunk(self, target_msg: dict[str, Any], delta: str) -> None:
+        if not delta:
+            return
+        if self._chat_status_key != "status_streaming":
+            self._set_chat_status("status_streaming")
+        if target_msg.get("text") == "..." and target_msg.get("streaming"):
+            target_msg["text"] = delta
+        else:
+            target_msg["text"] = str(target_msg.get("text", "")) + delta
+        if self._streaming_body_label is not None:
+            try:
+                self._streaming_body_label.configure(text=target_msg["text"])
+                canvas = getattr(self.chat_scroll, "_parent_canvas", None)
+                if canvas is not None:
+                    canvas.yview_moveto(1.0)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _handle_chat_success(
+        self,
+        result: ChatResponse,
+        target_msg: dict[str, Any] | None = None,
+    ) -> None:
         self._set_busy(False)
         self._set_chat_status("status_done")
-        self.chat_messages.append(
-            {
-                "role": "agent",
-                "text": result.answer,
-                "used_tools": result.used_tools,
-                "sources": result.sources,
-                "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
-            }
-        )
+        self._streaming_body_label = None
+        if target_msg is not None and target_msg in self.chat_messages:
+            target_msg["text"] = result.answer
+            target_msg["used_tools"] = result.used_tools
+            target_msg["sources"] = result.sources
+            target_msg["streaming"] = False
+            target_msg["timestamp"] = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        else:
+            self.chat_messages.append(
+                {
+                    "role": "agent",
+                    "text": result.answer,
+                    "used_tools": result.used_tools,
+                    "sources": result.sources,
+                    "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                }
+            )
         self._render_chat_messages()
 
-    def _handle_chat_error(self, error: ApiError) -> None:
+    def _handle_chat_error(
+        self,
+        error: ApiError,
+        target_msg: dict[str, Any] | None = None,
+    ) -> None:
         self._set_busy(False)
         self._set_chat_status("status_error")
+        self._streaming_body_label = None
+        if target_msg is not None and target_msg in self.chat_messages and target_msg.get("streaming"):
+            self.chat_messages.remove(target_msg)
         self.chat_messages.append(
             {
                 "role": "error",
@@ -899,6 +1014,7 @@ class LogisticsRAGApp(ctk.CTk):
         self._render_chat_messages()
 
     def _render_chat_messages(self) -> None:
+        self._streaming_body_label = None
         for child in self.chat_scroll.winfo_children():
             child.destroy()
 
@@ -954,14 +1070,17 @@ class LogisticsRAGApp(ctk.CTk):
             else:
                 body_text = str(msg.get("text", ""))
 
-            ctk.CTkLabel(
+            body_lbl = ctk.CTkLabel(
                 card,
                 text=body_text,
                 font=ctk.CTkFont(size=13),
                 anchor="w",
                 justify="left",
                 wraplength=680,
-            ).pack(fill="x", padx=14, pady=(2, 8))
+            )
+            body_lbl.pack(fill="x", padx=14, pady=(2, 8))
+            if msg.get("streaming"):
+                self._streaming_body_label = body_lbl
 
             if role == "agent":
                 used_tools = msg.get("used_tools") or []
@@ -1085,6 +1204,7 @@ class LogisticsRAGApp(ctk.CTk):
             },
         )
         self._render_upload_logs()
+        self._refresh_kb_files(silent=True)
 
     def _handle_upload_error(self, filename: str, cat_key: str, error: ApiError) -> None:
         self._set_busy(False)
@@ -1102,6 +1222,7 @@ class LogisticsRAGApp(ctk.CTk):
             },
         )
         self._render_upload_logs()
+        self._refresh_kb_files(silent=True)
 
     def _render_upload_logs(self) -> None:
         for child in self.kb_log_scroll.winfo_children():
@@ -1141,6 +1262,110 @@ class LogisticsRAGApp(ctk.CTk):
                 text_color=("#15803d", "#4ade80") if entry["ok"] else ("#b91c1c", "#f87171"),
                 anchor="w",
             ).grid(row=0, column=3, padx=8, pady=6, sticky="w")
+
+    def _refresh_kb_files(self, silent: bool = False) -> None:
+        if not is_valid_http_url(self.api_client.ingest_webhook_url):
+            return
+
+        def worker() -> None:
+            try:
+                files = self.api_client.list_kb_files()
+                self._schedule_ui(lambda f=files: self._handle_kb_list_success(f))
+            except ApiError as exc:
+                if not silent:
+                    self._schedule_ui(lambda e=exc: self._handle_kb_manage_error(e))
+            except Exception as exc:  # noqa: BLE001
+                if not silent:
+                    err = ApiError("unknown", detail=str(exc))
+                    self._schedule_ui(lambda e=err: self._handle_kb_manage_error(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _handle_kb_list_success(self, files: list[IndexedFile]) -> None:
+        self.indexed_files = files
+        self._render_indexed_files()
+
+    def _handle_kb_manage_error(self, error: ApiError) -> None:
+        self._set_busy(False)
+        self._kb_status_state = None
+        self.kb_status_lbl.configure(
+            text=self._format_api_error(error),
+            text_color=("#b91c1c", "#f87171"),
+        )
+
+    def _on_delete_kb_file(self, filename: str) -> None:
+        if self.is_busy:
+            return
+        self._set_busy(True)
+        self._kb_status_state = ("kb_deleting", {"filename": filename})
+        self.kb_status_lbl.configure(
+            text=self._tr("kb_deleting", filename=filename),
+            text_color=("#d97706", "#fbbf24"),
+        )
+
+        def worker() -> None:
+            try:
+                self.api_client.delete_kb_file(filename)
+                self._schedule_ui(lambda fn=filename: self._handle_kb_delete_success(fn))
+            except ApiError as exc:
+                self._schedule_ui(lambda e=exc: self._handle_kb_manage_error(e))
+            except Exception as exc:  # noqa: BLE001
+                err = ApiError("unknown", detail=str(exc))
+                self._schedule_ui(lambda e=err: self._handle_kb_manage_error(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _handle_kb_delete_success(self, filename: str) -> None:
+        self._set_busy(False)
+        self._kb_status_state = ("kb_delete_success", {"filename": filename})
+        self.kb_status_lbl.configure(
+            text=self._tr("kb_delete_success", filename=filename),
+            text_color=("#15803d", "#4ade80"),
+        )
+        self.indexed_files = [f for f in self.indexed_files if f.filename != filename]
+        self._render_indexed_files()
+
+    def _render_indexed_files(self) -> None:
+        for child in self.kb_indexed_scroll.winfo_children():
+            child.destroy()
+
+        if not self.indexed_files:
+            ctk.CTkLabel(
+                self.kb_indexed_scroll,
+                text=self._tr("kb_indexed_empty"),
+                text_color=("gray45", "gray65"),
+                anchor="w",
+            ).grid(row=0, column=0, padx=8, pady=10, sticky="w")
+            return
+
+        for idx, item in enumerate(self.indexed_files):
+            row = ctk.CTkFrame(self.kb_indexed_scroll, fg_color=("gray90", "gray20"))
+            row.grid(row=idx, column=0, padx=2, pady=3, sticky="ew")
+            row.grid_columnconfigure(0, weight=3)
+            row.grid_columnconfigure(1, weight=2)
+            row.grid_columnconfigure(2, weight=1)
+            row.grid_columnconfigure(3, weight=1)
+
+            ctk.CTkLabel(row, text=item.filename, anchor="w").grid(
+                row=0, column=0, padx=8, pady=6, sticky="w"
+            )
+            ctk.CTkLabel(
+                row,
+                text=get_category_label(self.active_lang, item.category),
+                anchor="w",
+            ).grid(row=0, column=1, padx=8, pady=6, sticky="w")
+            ctk.CTkLabel(row, text=str(item.chunks), anchor="w").grid(
+                row=0, column=2, padx=8, pady=6, sticky="w"
+            )
+            ctk.CTkButton(
+                row,
+                text=self._tr("kb_delete_btn"),
+                width=90,
+                height=26,
+                fg_color=("#dc2626", "#991b1b"),
+                hover_color=("#b91c1c", "#7f1d1d"),
+                command=lambda fn=item.filename: self._on_delete_kb_file(fn),
+            ).grid(row=0, column=3, padx=8, pady=5, sticky="e")
 
     # ------------------------------------------------------------------
     # Settings Tab Logic

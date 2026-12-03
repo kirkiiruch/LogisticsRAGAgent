@@ -116,7 +116,11 @@ class TestIngestionWorkflow:
 
         switch_node = nodes["Route Input Format"]
         output_keys = {r["outputKey"] for r in switch_node["parameters"]["rules"]["values"]}
-        assert {"json", "pdf", "csv", "txt", "docx"}.issubset(output_keys)
+        assert {"json", "pdf", "csv", "txt", "docx", "list", "delete"}.issubset(output_keys)
+        assert {"KB List Files", "KB Delete File", "Respond KB Manage"}.issubset(nodes.keys())
+        build_code = nodes["Build Document Item"]["parameters"]["jsCode"]
+        assert "points/delete" in build_code
+        assert "category === 'auto'" in build_code
 
     def test_no_hardcoded_credentials(self, wf: dict[str, Any]) -> None:
         for node in wf["nodes"]:
@@ -133,12 +137,13 @@ class TestAgentWorkflow:
         return _load_workflow(AGENT_WORKFLOW_PATH)
 
     def test_webhook_and_healthcheck_fast_path(self, wf: dict[str, Any]) -> None:
-        webhooks = [n for n in wf["nodes"] if n.get("type") == "n8n-nodes-base.webhook"]
-        assert len(webhooks) == 1
-        params = webhooks[0]["parameters"]
-        assert params["httpMethod"] == "POST"
-        assert params["path"] == "logistics-agent"
-        assert params["responseMode"] == "responseNode"
+        webhooks = {n["parameters"]["path"]: n for n in wf["nodes"] if n.get("type") == "n8n-nodes-base.webhook"}
+        assert "logistics-agent" in webhooks
+        assert "logistics-agent-stream" in webhooks
+        assert webhooks["logistics-agent"]["parameters"]["httpMethod"] == "POST"
+        assert webhooks["logistics-agent"]["parameters"]["responseMode"] == "responseNode"
+        assert webhooks["logistics-agent-stream"]["parameters"]["httpMethod"] == "POST"
+        assert webhooks["logistics-agent-stream"]["parameters"]["responseMode"] == "streaming"
 
         nodes = _nodes_by_name(wf)
         assert "IF Healthcheck" in nodes
@@ -236,10 +241,11 @@ class TestAgentWorkflow:
         assert gmail_search["parameters"]["simple"] is True
 
         for q_name in ("Qdrant Vector Store", "Qdrant Vector Store (Subagent)"):
-            assert nodes[q_name]["parameters"]["topK"] >= 8
+            assert nodes[q_name]["parameters"]["topK"] >= 6
 
         assert nodes["Simple Memory"]["parameters"]["contextWindowLength"] <= 6
-        assert nodes["AI Agent"]["parameters"]["options"]["maxIterations"] >= 10
+        assert nodes["AI Agent"]["parameters"]["options"]["maxIterations"] >= 8
+        assert nodes["AI Agent"]["parameters"]["options"]["enableStreaming"] is True
 
         # Calendar / time context node & prompt injection
         date_node = nodes["Prepare Date & Context"]

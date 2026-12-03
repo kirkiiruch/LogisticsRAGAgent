@@ -151,9 +151,10 @@
         "promptType": "define",
         "text": "={{ $json.body.message }}",
         "options": {
-          "systemMessage": "={{ 'Si odborný AI dispečer a logistický asistent pre dopravnú logistiku (LogisticsRAGAgent). ' + 'Aktuálne požadovaný jazyk odpovede je: ' + ($json.body.language || 'sk') + ' (sk = slovenčina, ru = ruština, en = angličtina). ' + 'Odpovedaj VÝHRADNE v požadovanom jazyku bez miešania jazykov.\\n\\n' + '=== ČASOVÝ KONTEXT (Europe/Bratislava) ===\\n' + $json.calendar_context + '\\n\\n' + '=== NÁSTROJE A OPTIMALIZÁCIA KONTEXTU ===\\n' + '1) qdrant_logistics_knowledge_base (Qdrant Vector Store, topK=8): interné tarify, zmluvy, smernice, CMR/SOP, nahrané faktúry, účtenky a výkazy tržieb.\\n' + '2) date_period_resolver: vždy použi pri nejasných alebo vlastných obdobiach (napr. Q1, predchádzajúce dva týždne, minulý štvrťrok), aby si získal presné dátumy a Gmail filter after:/before:.\\n' + '3) Gmail Search Tool (limit=25, compact): najprv hľadaj s dátumovým filtrom (napr. \"(receipt OR platba OR invoice OR faktura OR subscription) ' + 'after:YYYY/MM/DD before:YYYY/MM/DD\"). Využi najprv subject a snippet z výsledku vyhľadávania; Gmail Read Message Tool volaj IBA na konkrétne ID správ, kde v snippete chýba presná suma alebo mena. Nikdy nekopíruj celé HTML e-mailov.\\n' + '4) Gmail Create Draft Tool: vytváraj iba návrhy odpovedí (bez automatického odoslania).\\n' + '5) financial_stats_aggregator a Calculator: NIKDY nesčítavaj, nepočítaj priemery, percentá ani DPH spamäti! Všetky sumy pošli do financial_stats_aggregator (oddelí meny EUR/USD/CZK, vypočíta sumu, priemer, min/max aj DPH) alebo Calculator.\\n' + '6) invoice_receipt_verifier (AI Agent Tool): špecializovaný subagent na krížovú kontrolu faktúr a pokladničných dokladov oproti tarifám a limitom v Qdrante.\\n\\n' + 'Nikdy si nevymýšľaj čísla, dátumy ani obsah e-mailov. Vždy uveď konkrétne zdroje (názov súboru alebo predmet a dátum e-mailu).' }}",
+          "systemMessage": "={{ 'Si odborný AI dispečer a logistický asistent pre dopravnú logistiku (LogisticsRAGAgent). ' + 'Aktuálne požadovaný jazyk odpovede je: ' + ($json.body.language || 'sk') + ' (sk = slovenčina, ru = ruština, en = angličtina). ' + 'Odpovedaj VÝHRADNE v požadovanom jazyku bez miešania jazykov.\\n\\n' + '=== ČASOVÝ KONTEXT (Europe/Bratislava) ===\\n' + $json.calendar_context + '\\n\\n' + '=== NÁSTROJE A OPTIMALIZÁCIA KONTEXTU ===\\n' + '1) qdrant_logistics_knowledge_base (Qdrant Vector Store, topK=6): interné tarify, zmluvy, smernice, CMR/SOP, nahrané faktúry, účtenky a výkazy tržieb.\\n' + '2) date_period_resolver: vždy použi pri nejasných alebo vlastných obdobiach (napr. Q1, predchádzajúce dva týždne, minulý štvrťrok), aby si získal presné dátumy a Gmail filter after:/before:.\\n' + '3) Gmail Search Tool (limit=25, compact): najprv hľadaj s dátumovým filtrom (napr. \"(receipt OR platba OR invoice OR faktura OR subscription) ' + 'after:YYYY/MM/DD before:YYYY/MM/DD\"). Využi najprv subject a snippet z výsledku vyhľadávania; Gmail Read Message Tool volaj IBA na konkrétne ID správ, kde v snippete chýba presná suma alebo mena. Nikdy nekopíruj celé HTML e-mailov.\\n' + '4) Gmail Create Draft Tool: vytváraj iba návrhy odpovedí (bez automatického odoslania).\\n' + '5) financial_stats_aggregator a Calculator: NIKDY nesčítavaj, nepočítaj priemery, percentá ani DPH spamäti! Všetky sumy pošli do financial_stats_aggregator (oddelí meny EUR/USD/CZK, vypočíta sumu, priemer, min/max aj DPH) alebo Calculator.\\n' + '6) invoice_receipt_verifier (AI Agent Tool): špecializovaný subagent na krížovú kontrolu faktúr a pokladničných dokladov oproti tarifám a limitom v Qdrante.\\n\\n' + 'Nikdy si nevymýšľaj čísla, dátumy ani obsah e-mailov. Vždy uveď konkrétne zdroje (názov súboru alebo predmet a dátum e-mailu).' }}",
           "returnIntermediateSteps": true,
-          "maxIterations": 12
+          "maxIterations": 8,
+          "enableStreaming": true
         }
       },
       "id": "20000000-0000-4000-8000-000000000207",
@@ -206,14 +207,14 @@
       "parameters": {
         "mode": "retrieve-as-tool",
         "toolName": "qdrant_logistics_knowledge_base",
-        "toolDescription": "Search internal logistics documents in Qdrant collection logistics_docs (top 8 chunks): carrier tariffs, revenue reports, contracts, travel allowance directives, CMR SOP manuals, uploaded invoices and receipts. Returns relevant text chunks with filename, category, and doc_type metadata.",
+        "toolDescription": "Search internal logistics documents in Qdrant collection logistics_docs (top 6 chunks): carrier tariffs, revenue reports, contracts, travel allowance directives, CMR SOP manuals, uploaded invoices and receipts. Returns relevant text chunks with filename, category, and doc_type metadata.",
         "qdrantCollection": {
           "__rl": true,
           "value": "logistics_docs",
           "mode": "list",
           "cachedResultName": "logistics_docs"
         },
-        "topK": 8,
+        "topK": 6,
         "options": {}
       },
       "id": "20000000-0000-4000-8000-000000000210",
@@ -501,6 +502,23 @@
         2040,
         320
       ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "logistics-agent-stream",
+        "responseMode": "streaming",
+        "options": {}
+      },
+      "id": "webhook-logistics-agent-stream",
+      "name": "Webhook Logistics Agent Stream",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        520
+      ],
+      "webhookId": "logistics-agent-stream-wh"
     }
   ],
   "connections": {
@@ -754,6 +772,17 @@
         [
           {
             "node": "Respond Agent Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Logistics Agent Stream": {
+      "main": [
+        [
+          {
+            "node": "Check Bearer Auth",
             "type": "main",
             "index": 0
           }

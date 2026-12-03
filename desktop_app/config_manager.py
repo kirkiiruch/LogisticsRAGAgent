@@ -16,7 +16,7 @@ CONFIG_FILE_NAME = "config.json"
 
 DEFAULT_CHAT_WEBHOOK_URL = "http://localhost:5678/webhook/logistics-agent"
 DEFAULT_INGEST_WEBHOOK_URL = "http://localhost:5678/webhook/rag-ingest"
-DEFAULT_TIMEOUT_SECONDS = 90
+DEFAULT_TIMEOUT_SECONDS = 240
 MIN_TIMEOUT_SECONDS = 5
 VALID_APPEARANCE_MODES = ("System", "Dark", "Light")
 

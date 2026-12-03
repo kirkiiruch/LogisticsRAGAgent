@@ -144,7 +144,7 @@ class TestConfigManager:
         assert mgr.config_path == expected_path
         assert expected_path.exists()
         assert mgr.config.language == "SK"
-        assert mgr.config.timeout_seconds == 90
+        assert mgr.config.timeout_seconds == 240
         assert uuid.UUID(mgr.config.session_id).version == 4
 
         old_session = mgr.config.session_id
@@ -177,7 +177,7 @@ class TestConfigManager:
 
         mgr = config_manager.ConfigManager(config_path=cfg_file)
         assert mgr.config.language == "SK"
-        assert mgr.config.timeout_seconds == 90
+        assert mgr.config.timeout_seconds == 240
 
         mgr.update(timeout_seconds=1)
         assert mgr.config.timeout_seconds == config_manager.MIN_TIMEOUT_SECONDS
@@ -345,3 +345,60 @@ class TestApiClient:
         with pytest.raises(api_client.ApiError) as exc_url:
             bad_url_client.send_chat("Hello", session_id="s1")
         assert exc_url.value.error_code == "invalid_url"
+
+    def test_send_chat_stream_and_kb_manage(self) -> None:
+        session = MagicMock()
+        client = self._make_client(session)
+
+        stream_lines = [
+            json.dumps({"type": "begin", "metadata": {"nodeName": "AI Agent"}}),
+            json.dumps({"type": "item", "content": "Hello ", "metadata": {"nodeName": "AI Agent"}}),
+            json.dumps({"type": "item", "content": "world!", "metadata": {"nodeName": "AI Agent"}}),
+            json.dumps({"type": "end", "metadata": {"nodeName": "AI Agent"}}),
+            json.dumps(
+                {
+                    "type": "item",
+                    "content": json.dumps(
+                        {
+                            "answer": "Hello world!",
+                            "used_tools": ["qdrant_logistics_knowledge_base"],
+                            "sources": [{"filename": "tarify.txt", "category": "smernica"}],
+                            "status": "ok",
+                            "sessionId": "s-stream",
+                        }
+                    ),
+                    "metadata": {"nodeName": "Respond Agent Result"},
+                }
+            ),
+        ]
+        stream_resp = MagicMock()
+        stream_resp.status_code = 200
+        stream_resp.iter_lines.return_value = iter(stream_lines)
+        session.post.return_value = stream_resp
+
+        chunks: list[str] = []
+        res = client.send_chat_stream("Hi", session_id="s-stream", language="en", on_chunk=chunks.append)
+        assert chunks == ["Hello ", "world!"]
+        assert res.answer == "Hello world!"
+        assert res.used_tools == ["qdrant_logistics_knowledge_base"]
+        assert res.sources[0]["filename"] == "tarify.txt"
+        assert session.post.call_args[0][0].endswith("/logistics-agent-stream")
+
+        # List KB files
+        session.post.return_value = _FakeResponse(
+            200,
+            {
+                "status": "ok",
+                "files": [
+                    {"filename": "tarify.txt", "category": "smernica", "doc_type": "guideline", "chunks": 5}
+                ],
+            },
+        )
+        files = client.list_kb_files()
+        assert len(files) == 1
+        assert files[0].filename == "tarify.txt"
+        assert files[0].chunks == 5
+
+        # Delete KB file
+        session.post.return_value = _FakeResponse(200, {"status": "ok", "filename": "tarify.txt", "deleted": True})
+        assert client.delete_kb_file("tarify.txt") is True
